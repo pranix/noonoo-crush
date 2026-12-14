@@ -1,0 +1,122 @@
+// noonoo.crush -- use the noonoo HTML/CSS rendering engine from Crush.
+//
+// Prototype bridge: drives the noonoo CLI through process.exec.
+// process.exec cannot feed a child's stdin on Crush 0.13.0 (it is
+// null, and the opts/env form is main-only), so the HTML travels as
+// a positional parameter to a fixed sh -c line:
+//
+//   sh -c 'printf %s "$1" | "$2" --tree -' sh <html> <bin>
+//
+// User markup is only ever an argv value, never interpolated into
+// the shell string, so shell metacharacters in the HTML render as
+// literal text. The price is the OS argv size limit (ARG_MAX,
+// ~128 KiB for a single argument on Linux) and a POSIX sh.
+//
+// Capabilities: exactly process.exec. Run with --process.
+//
+// Every function takes (html, opts); opts is null or a map that may
+// carry "bin" (path to the noonoo binary, default "noonoo" from
+// PATH). Failures return an "error: ..." string; successes return
+// parsed JSON values (tree/paint/a11y) or text (svg/version).
+
+fn bin_of(opts) {
+    if conv.type_of(opts) == "map" {
+        let keys = collections.keys(opts)
+        let i = 0
+        while i < len(keys) {
+            if keys[i] == "bin" {
+                return opts["bin"]
+            }
+            i = i + 1
+        }
+    }
+    return "noonoo"
+}
+
+// Run one noonoo subcommand over html. Returns the result map
+// {exit_code, stdout, stderr} or an "error: ..." string when the
+// spawn itself fails (missing sh, ...). A missing noonoo binary
+// surfaces as sh exit 127 with its message on stderr.
+fn run_noonoo(flag, html, opts) {
+    let bin = bin_of(opts)
+    let script = "printf %s \"$1\" | \"$2\" " + flag + " -"
+    let r = process.exec("sh", ["-c", script, "sh", html, bin])
+    if r["exit_code"] != 0 {
+        let err = str.trim(r["stderr"])
+        if err == "" {
+            err = "noonoo exited " + conv.to_str(r["exit_code"])
+        }
+        return "error: " + err
+    }
+    return r
+}
+
+fn is_error(v) {
+    if conv.type_of(v) != "string" {
+        return false
+    }
+    return str.starts_with(v, "error:")
+}
+
+// Parse stdout as JSON. Only called after exit_code == 0, because
+// json.parse on invalid input is fatal on 0.13.0, not catchable.
+fn parse_out(r) {
+    let out = str.trim(r["stdout"])
+    if out == "" {
+        return "error: noonoo produced no output"
+    }
+    return json.parse(out)
+}
+
+// DOM tree as a map: {kind: "document", children: [...]} with
+// element nodes {kind, name, attrs, children} and text nodes
+// {kind: "text", text}.
+pub fn noonoo_tree(html, opts) {
+    let r = run_noonoo("--tree", html, opts)
+    if is_error(r) {
+        return r
+    }
+    return parse_out(r)
+}
+
+// Paint commands as a list of op maps, e.g.
+// {op: "draw-text", text, x, y, font_size, color}.
+pub fn noonoo_paint(html, opts) {
+    let r = run_noonoo("--paint", html, opts)
+    if is_error(r) {
+        return r
+    }
+    return parse_out(r)
+}
+
+// Accessibility tree as a map.
+pub fn noonoo_a11y(html, opts) {
+    let r = run_noonoo("--a11y", html, opts)
+    if is_error(r) {
+        return r
+    }
+    return parse_out(r)
+}
+
+// Rendered SVG document as a string.
+pub fn noonoo_svg(html, opts) {
+    let r = run_noonoo("--paint-svg", html, opts)
+    if is_error(r) {
+        return r
+    }
+    return str.trim(r["stdout"])
+}
+
+// "noonoo X.Y.Z" version string, or an error string.
+pub fn noonoo_version(opts) {
+    let bin = bin_of(opts)
+    let r = process.exec(bin, ["--version"])
+    if r["exit_code"] != 0 {
+        let err = str.trim(r["stderr"])
+        if err == "" {
+            err = "noonoo exited " + conv.to_str(r["exit_code"])
+        }
+        return "error: " + err
+    }
+    return str.trim(r["stdout"])
+}

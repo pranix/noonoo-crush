@@ -1,0 +1,11 @@
+[capsule]
+name        = "noonoo"
+version     = "0.1.0"
+description = "Use the noonoo HTML/CSS rendering engine from Crush programs: DOM tree, paint commands, accessibility tree, and SVG, via the noonoo CLI."
+entry       = "src/noonoo.crush"
+language    = "crush"
+category    = "library"
+
+[capabilities]
+required = ["process.exec"]
+optional = []
