@@ -1,0 +1,120 @@
+// test_noonoo.crush -- bridge tests against a real noonoo binary.
+// The binary path arrives as the first script argument:
+//   crush-run run --process -L src -L <crush-test>/src \
+//     tests/test_noonoo.crush -- /path/to/noonoo
+
+import noonoo { noonoo_tree, noonoo_paint, noonoo_a11y, noonoo_svg, noonoo_version }
+import crush_test { suite_new, suite_test, suite_covers, suite_run, assert_eq, assert_true, assert_contains, assert_starts_with }
+
+// Find the first element node with the given name, depth-first.
+fn find_el(node, name) {
+    if conv.type_of(node) != "map" {
+        return null
+    }
+    let keys = collections.keys(node)
+    let has_name = false
+    let has_children = false
+    let i = 0
+    while i < len(keys) {
+        if keys[i] == "name" {
+            has_name = true
+        }
+        if keys[i] == "children" {
+            has_children = true
+        }
+        i = i + 1
+    }
+    if has_name && node["name"] == name {
+        return node
+    }
+    if has_children {
+        let kids = node["children"]
+        let j = 0
+        while j < len(kids) {
+            let hit = find_el(kids[j], name)
+            if conv.type_of(hit) != "null" {
+                return hit
+            }
+            j = j + 1
+        }
+    }
+    return null
+}
+
+fn main() {
+    let args = sys.args()
+    let bin = "noonoo"
+    if len(args) > 0 {
+        bin = args[0]
+    }
+    let opts = {"bin": bin}
+
+    let s = suite_new("noonoo.crush", "tests/test_noonoo.crush")
+    suite_covers(s, "noonoo_tree")
+    suite_covers(s, "noonoo_paint")
+    suite_covers(s, "noonoo_a11y")
+    suite_covers(s, "noonoo_svg")
+    suite_covers(s, "noonoo_version")
+
+    suite_test(s, "tree: flex div with two paragraphs", || {
+        let t = noonoo_tree("<div style='display:flex'><p>hi</p><p>there</p></div>", opts)
+        assert_eq(conv.type_of(t), "map", "tree is a map")
+        assert_eq(t["kind"], "document", "root is document")
+        let div = find_el(t, "div")
+        assert_true(conv.type_of(div) != "null", "div found")
+        assert_eq(len(div["children"]), 2, "div has two children")
+        assert_eq(div["children"][0]["name"], "p", "first child is p")
+        assert_eq(div["children"][0]["children"][0]["text"], "hi", "text hi")
+        assert_eq(div["children"][1]["children"][0]["text"], "there", "text there")
+    })
+
+    suite_test(s, "paint: red text draw op", || {
+        let ops = noonoo_paint("<p style='color:red'>hi</p>", opts)
+        assert_eq(conv.type_of(ops), "array", "paint is a list")
+        assert_true(len(ops) > 0, "at least one op")
+        let found = false
+        let i = 0
+        while i < len(ops) {
+            if ops[i]["op"] == "draw-text" && ops[i]["color"] == "#ff0000" {
+                found = true
+            }
+            i = i + 1
+        }
+        assert_true(found, "red draw-text op present")
+    })
+
+    suite_test(s, "a11y: returns a map", || {
+        let a = noonoo_a11y("<p>hi</p>", opts)
+        assert_eq(conv.type_of(a), "map", "a11y is a map")
+    })
+
+    suite_test(s, "svg: document with text", || {
+        let svg = noonoo_svg("<p>hi</p>", opts)
+        assert_starts_with(svg, "<svg", "svg starts with <svg")
+        assert_contains(svg, "hi", "svg contains text")
+    })
+
+    suite_test(s, "version: names noonoo", || {
+        let v = noonoo_version(opts)
+        assert_starts_with(v, "noonoo ", "version prefix")
+    })
+
+    suite_test(s, "bad bin: error string, no crash", || {
+        let bad = {"bin": "/nonexistent/noonoo-xyz"}
+        let t = noonoo_tree("<p>hi</p>", bad)
+        assert_eq(conv.type_of(t), "string", "error is a string")
+        assert_starts_with(t, "error:", "error prefix")
+        let v = noonoo_version(bad)
+        assert_starts_with(v, "error:", "version error prefix")
+    })
+
+    suite_test(s, "shell metacharacters render literally", || {
+        let html = "<p>$(echo pwned) `echo pwned` ; echo pwned</p>"
+        let t = noonoo_tree(html, opts)
+        assert_eq(conv.type_of(t), "map", "tree still parses")
+        let p = find_el(t, "p")
+        assert_contains(p["children"][0]["text"], "$(echo pwned)", "payload is literal text")
+    })
+
+    suite_run(s, "noonoo", "")
+}

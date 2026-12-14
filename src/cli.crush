@@ -1,0 +1,106 @@
+// cli.crush -- noonoo from the command line, HTML on stdin.
+//
+// Usage:
+//   crush-run run --process -L src src/cli.crush -- tree [--bin PATH] < page.html
+//   crush-run run --process -L src src/cli.crush -- paint [--bin PATH] < page.html
+//   crush-run run --process -L src src/cli.crush -- a11y [--bin PATH] < page.html
+//   crush-run run --process -L src src/cli.crush -- svg [--bin PATH] < page.html
+//   crush-run run --process -L src src/cli.crush -- version [--bin PATH]
+//
+// Exit 0 on success, 1 on an error (one "error: ..." line).
+// Capability: process.exec (the --process grant).
+
+import noonoo { noonoo_tree, noonoo_paint, noonoo_a11y, noonoo_svg, noonoo_version }
+
+fn usage() {
+    return "usage: cli.crush tree|paint|a11y|svg|version [--bin PATH] < page.html"
+}
+
+fn fail(msg) {
+    print(msg)
+    sys.exit(1)
+    return
+}
+
+fn is_error(v) {
+    if conv.type_of(v) != "string" {
+        return false
+    }
+    return str.starts_with(v, "error:")
+}
+
+fn read_stdin() {
+    let nl = str.chr(10)
+    let out = ""
+    let line = io.read_line()
+    let first = true
+    while conv.type_of(line) != "null" {
+        if first {
+            first = false
+        } else {
+            out = out + nl
+        }
+        out = out + line
+        line = io.read_line()
+    }
+    return out
+}
+
+fn main() {
+    let args = sys.args()
+    if len(args) < 1 {
+        fail(usage())
+    }
+    let cmd = args[0]
+    let bin = null
+    let i = 1
+    while i < len(args) {
+        if args[i] == "--bin" {
+            if i + 1 >= len(args) {
+                fail("error: --bin needs a value")
+            }
+            bin = args[i + 1]
+            i = i + 2
+        } else {
+            fail("error: unknown option: " + args[i])
+        }
+    }
+    let opts = null
+    if conv.type_of(bin) != "null" {
+        opts = {"bin": bin}
+    }
+    if cmd == "version" {
+        let v = noonoo_version(opts)
+        if is_error(v) {
+            fail(v)
+        }
+        print(v)
+        return
+    }
+    if cmd != "tree" && cmd != "paint" && cmd != "a11y" && cmd != "svg" {
+        fail("error: unknown command: " + cmd)
+    }
+    let html = read_stdin()
+    if cmd == "svg" {
+        let s = noonoo_svg(html, opts)
+        if is_error(s) {
+            fail(s)
+        }
+        print(s)
+        return
+    }
+    let v = null
+    if cmd == "tree" {
+        v = noonoo_tree(html, opts)
+    }
+    if cmd == "paint" {
+        v = noonoo_paint(html, opts)
+    }
+    if cmd == "a11y" {
+        v = noonoo_a11y(html, opts)
+    }
+    if is_error(v) {
+        fail(v)
+    }
+    print(json.stringify(v))
+}
